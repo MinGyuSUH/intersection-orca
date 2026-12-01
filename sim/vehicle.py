@@ -334,16 +334,17 @@ class AMR:
         if self.path is not None:
             self.path_progress(0.0)
 
-    def update_lidar_history(self, agents, visible):
-        """Remember where each visible neighbor within LiDAR range is now (for next step's velocity estimate)."""
+    def update_lidar_history(self, agents, visible, points=None):
+        """Remember where each visible neighbor within LiDAR range is now (for next step's velocity estimate).
+        points: the observed point of each agent (default: its position; ORCA-DD: its effective center)."""
         in_range = set()
-        for other in agents:
+        for k, other in enumerate(agents):
             if other.id == self.id or other.id not in visible:
                 continue
             dx = other.pos[0] - self.pos[0]
             dy = other.pos[1] - self.pos[1]
             if math.sqrt(dx * dx + dy * dy) < self.lidar_range:
-                self.seen_pos[other.id] = other.pos.copy()
+                self.seen_pos[other.id] = (other.pos if points is None else points[k]).copy()
                 in_range.add(other.id)
         for oid in list(self.seen_pos):
             if oid not in in_range:

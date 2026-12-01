@@ -35,10 +35,10 @@ A headless run prints the number of arrivals and how many time steps had a robot
 robot-wall overlap, and with the ORCA-DD motor how often ORCA had to relax its constraints:
 
 ```
-LiDAR-ORCA-HybFF [dd]  n=20 seed=0  300s simulated in 32.4s
-  arrivals=41  (8.20/min)
+LiDAR-ORCA-HybFF [dd]  n=20 seed=0  300s simulated in 31.6s
+  arrivals=73  (14.60/min)
   steps with car-car overlap=0  steps with wall overlap=0
-  ORCA-DD: car lines relaxed 3.55%, wall lines relaxed 1.30%, arc steps 14.26%, turning while the effective center stands still: 0
+  ORCA-DD: car lines relaxed 13.25%, wall lines relaxed 2.39%, arc steps 18.51%, turning while the effective center stands still: 0
 ```
 
 ## Viewer
@@ -75,8 +75,8 @@ Results for 20 robots, seed 0, 300 s:
 
 | | Motor | Arrivals | Steps with robot-robot overlap | Steps with wall overlap |
 |---|---|---|---|---|
-| LiDAR-ORCA-HybFF | dd | 41 | 0 | 0 |
-| LiDAR-ORCA | dd | 22 | 0 | 0 |
+| LiDAR-ORCA-HybFF | dd | 73 | 0 | 0 |
+| LiDAR-ORCA | dd | 62 | 7 | 0 |
 | LiDAR-ORCA-HybFF | hybff | 71 | 0 | 0 |
 | LiDAR-ORCA | hybff | 40 | 0 | 83 |
 
@@ -128,9 +128,12 @@ so the robot executes `u` exactly instead of approximating it.
   hybff motor applies after ORCA (path curvature, stopping at the path end) scale the
   preferred velocity instead. The braking guard, the wall speed cap, the brake-before-contact rule
   and turning in place are not used.
-- The LiDAR sees a neighbor's body, not its heading, so ORCA uses the neighbor's body center (with
-  the same combined radius; the body fits inside with 1.77 px to spare) and its velocity estimated
-  from positions, as with the hybff motor.
+- Neighbors are seen as in the paper, which senses each neighbor's position and velocity and computes
+  its effective center (Fig. 3); its experiments measure position and orientation and estimate the
+  velocity from the measurements (Sec. VI). Here the LiDAR is assumed to see each neighbor's position
+  and heading. ORCA uses the neighbor's effective center, and its velocity is the change of that
+  point since the last observation (0 if the neighbor just appeared). The body center alone is not
+  enough; see [hybff vs dd](#hybff-vs-dd).
 - The robot turns only while its effective center moves: an effective center that stands still means
   `omega = 0`. Turning by `x` rad takes at least `D x` px of sideways motion of `p`, so a robot
   dodging sideways visibly turns about its axle.
@@ -147,53 +150,35 @@ reproduces the earlier results bit for bit.
 
 Why hybff spins and dd does not: see the table under [Motor](#motor).
 
-**Why dd freezes in dense clusters.** In the frozen clusters below, ORCA's answer is zero for every
-stopped robot, and it stays zero without the acceleration box and for a holonomic robot: it is ORCA's
-own equilibrium, not the motor. Most of these robots could move, often at full speed, but only
-backward or sideways-back, 100 to 180 deg away from the preferred velocity, and ORCA picks the allowed
-velocity closest to the preferred one, which is zero. dd executes ORCA exactly, so the gaps shrink to
-exactly the 17.68 px ORCA distance and stop there. ORCA's rule that pushes robots apart acts only
-inside that distance, so nothing ever pushes them back. hybff executes ORCA loosely: stopped robots
-end slightly inside the distance or with slack left by its brakes, ORCA answers with a small push or a
-sideways slide, and the robot turns and creeps out. That wiggle is the same motion that shows up as
-spinning. The 10 s off-path replanning is not what frees them: after a replan the path's first
-direction changed by a median of 15 deg.
+**dd needs the neighbors' effective centers.** ORCA's reciprocal rule assumes that two robots solve
+the same pair problem from opposite sides and each takes half. A dd robot plans for its effective
+center, so it must see its neighbors at their effective centers too, which needs their heading. An
+earlier version of this branch saw only the neighbors' body centers. Then each robot solved a
+different pair problem from its neighbor, the halves no longer added up, stopped robots got ORCA
+answers near zero, and dense clusters froze: v0 throughput was 5.69/min on the seeds below, with most
+robots stuck for minutes. hybff does not have this problem because it plans for its body center and
+sees body centers.
 
-Stopped robots (|v| < 0.5 px/s), 20 robots, seed 0, 30 to 300 s:
+v0 (no controller), validation seeds 100 to 119, 20 robots, 300 s:
 
-| | dd | hybff |
-|---|---|---|
-| gap beyond the 17.68 px ORCA distance, median | 0.00 px | -0.08 px (inside) |
-| gap larger than 1 px | 0% | 26% |
-| speed of ORCA's answer, median | 0.01 px/s | 0.27 px/s |
+| | Throughput [/min] | Robots stuck >= 60 s at the end | Steps with robot-robot overlap | Steps with wall overlap | Spin% | Turns > 150 deg while standing, per run |
+|---|---|---|---|---|---|---|
+| hybff | 16.09 +/- 3.31 | 0.0 | 55 (3 seeds) | 0 | 32.0 | 63.1 |
+| dd | 17.28 +/- 2.10 | 0.7 | 29 (4 seeds) | 39 (1 seed, at most 0.21 px) | 13.8 | 27.8 |
 
-v0 (no controller) and v1 (centralized PIBT controller) from the decentralized-planner repository,
-validation seeds 100 to 119, 20 robots, 300 s, its `compare_versions.py`:
-
-| | Throughput [/min] | Deadlock time (of 300 s) | Steps with robot-robot overlap | Steps with wall overlap |
-|---|---|---|---|---|
-| v0 hybff | 16.98 | 247 s | 15 | 0 |
-| v0 dd | 5.69 | 284 s | 0 | 0 |
-| v1 hybff | 22.91 | 122 s | 0 | 0 |
-| v1 dd | 14.77 | 252 s | 75 | 13865 |
-
-In the dd runs the controller hooks `adjust_v_pref` and `get_pair_share` were used as with hybff;
-`post_orca_adjust` was not called, so v1's hold acts only through the preferred velocity.
-
-**What it means.** With dd, some robot has to be told to yield; ORCA alone does not do it
-(Alonso-Mora, Beardsley, Siegwart, "Cooperative Collision Avoidance for Nonholonomic Robots", IEEE
-T-RO 2018, Remark 6). The centralized PIBT controller (v1) raises dd's throughput from 5.69 to
-14.77/min. dd v1 also overlaps walls at shelf corners: a fast robot passing a corner sees it only when
-it becomes the nearest wall, and the acceleration box cannot slow the robot down in time. hybff's
-braking guard checks all wall segments; it is not used with dd.
+Spin% is the decentralized-planner metric: the share of robot-steps with |omega| above half the
+maximum and |v| below 3 px/s. dd still turns while it dodges sideways, because turning about the axle
+is how a differential drive moves its effective center sideways, but it no longer turns in place
+toward a near-zero ORCA velocity. The deepest robot-robot overlap with dd was 2.14 px (one seed).
 
 ## How one step works
 
 `Simulation.step()` in `sim/simulation.py`, every `dt` = 0.1 s:
 
 1. **Sense.** Each robot's LiDAR sees the neighbors within 141 px (20 body radii) that are not
-   hidden behind walls or other robots (`sim/lidar.py`). It observes positions only; a neighbor's
-   velocity is estimated from its position one step earlier.
+   hidden behind walls or other robots (`sim/lidar.py`). It observes positions (motor `dd`: also
+   headings, to locate the effective centers); a neighbor's velocity is estimated from its observed
+   point one step earlier.
 2. **Avoid.** ORCA (`sim/orca.py`) turns each visible neighbor and up to three walls (the nearest
    one, the one opposite to it, the one ahead) into half-plane constraints on the velocity and
    solves a 2D linear program.

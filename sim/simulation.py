@@ -366,12 +366,16 @@ class Simulation:
 
     def _orca_step_dd(self):
         """ORCA-DD velocity of every vehicle's effective center -> amr.u_cmd (executed by _dd_move).
-        The LiDAR sees neighbors' bodies, not their headings, so ORCA uses their body centers (not their
-        effective centers) with the same combined radius; a neighbor's body fits inside that disk with D
-        to spare. Neighbor velocity = change of the observed position, as with the hybff motor."""
+        As in the ORCA-DD paper (Fig. 3: sense each neighbor's position and velocity, compute its effective
+        center; Sec. VI: position and orientation measured, velocity estimated from the measurements), the
+        LiDAR sees each neighbor's position and heading. ORCA uses the neighbor's effective center, and its
+        velocity is the change of that point since the last observation (0 if the neighbor just appeared).
+        Seeing only the body center is not enough here: each robot then solves a different pair problem than
+        its neighbor, the reciprocal half-and-half no longer adds up, and dense clusters freeze."""
         dt, D = self.dt, self.dd_D
         inv_tau, inv_dt = 1.0 / self.ORCA_TAU, 1.0 / dt
         P = np.array([np.asarray(a.pos, dtype=float) for a in self.agents])
+        PE = np.array([np.asarray(a.pos, dtype=float) + D * np.asarray(a.heading, dtype=float) for a in self.agents])
         for amr in self.agents:
             pos = np.asarray(amr.pos, dtype=float)
             h = np.asarray(amr.heading, dtype=float)
@@ -388,13 +392,12 @@ class Simulation:
                 d = float(d_all[k])
                 if d > amr.lidar_range or d < 1e-6:
                     continue
-                o_prev = amr.seen_pos.get(o.id, o.pos)
-                o_vel = (np.asarray(o.pos, dtype=float) - np.asarray(o_prev, dtype=float)) / dt
+                o_vel = (PE[k] - amr.seen_pos.get(o.id, PE[k])) / dt
                 comb_r = amr.radius + o.radius + self.margin
-                lines.append(orca_line(P[k] - p, amr.vel_eff - o_vel, comb_r, inv_tau, amr.vel_eff, inv_dt))
+                lines.append(orca_line(PE[k] - p, amr.vel_eff - o_vel, comb_r, inv_tau, amr.vel_eff, inv_dt))
             amr.u_cmd = self._dd_solve(amr, lines, n_box, n_fix, v_pref)
         for amr in self.agents:
-            amr.update_lidar_history(self.agents, amr.visible_ids)
+            amr.update_lidar_history(self.agents, amr.visible_ids, PE)
 
     def _wall_lines(self, amr, pos, extra=0.0, ahead=None):
         """Walls as ORCA lines: "do not move toward this wall faster than (gap - margin) / tau_obst".

@@ -86,7 +86,23 @@ or the car ahead if I turn this way?") avoid that.
 
 ## Motor
 
-`"motor"` in `config.json` selects how a robot executes ORCA's velocity.
+`"motor"` in `config.json` selects how a robot executes ORCA's velocity. Both motors drive the same
+differential-drive robot. They differ in how ORCA's answer becomes wheel commands, and that is why
+hybff robots spin and dd robots do not:
+
+| | `hybff` | `dd` |
+|---|---|---|
+| ORCA's velocity | only its direction is used, as a steering target; its magnitude only caps the speed | executed exactly, as the velocity of the effective center |
+| Turn rate | from the heading error to that direction, whatever the speed | sideways part of ORCA's velocity divided by D, so it scales with the speed |
+| Robot standing still | turns in place at full rate toward that direction | does not turn: zero velocity means zero turn rate |
+| ORCA's velocity points backward | cannot reverse, so it turns around | reverses; a backward velocity has no sideways part |
+
+A stopped robot's ORCA velocity is tiny and its direction keeps changing: small pushes from
+neighbors, the symmetry-breaking noise, and, when it is exactly zero, the hybff robot turns back
+toward its path. hybff turns at full rate after every change, so it spins. dd turns by at most
+(sideways motion of the effective center) / D, so it barely turns. In the code: hybff
+`Simulation._orca_step` (steering target), `AMR._ff_omega` and `AMR.plan_step` (turn rate, turning
+in place), `AMR.motor_step` (no reverse); dd `Simulation._dd_move`.
 
 **`dd` (default): ORCA-DD.** Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free
 Navigation for Multiple Robots Under Differential-Drive Constraints", IROS 2010. ORCA plans the
@@ -127,15 +143,7 @@ reproduces the earlier results bit for bit.
 
 ## hybff vs dd
 
-**Why hybff spins.** It keeps only the direction of ORCA's velocity (a steering target 30 px ahead;
-the magnitude only caps the speed) and turns at a rate set by the heading error, not by the speed. A
-stopped robot turns in place at full rate, and since it cannot reverse, a velocity pointing backward
-means turning around. A stopped robot's ORCA velocity is tiny, and its direction swings with every
-small push and with the symmetry-breaking noise; when it is exactly zero the robot turns back toward
-its path. So it keeps turning back and forth.
-
-**Why dd does not spin.** Its turn rate is the sideways part of ORCA's velocity divided by D, so it
-scales with the speed: zero velocity means no turning, a velocity pointing backward means reversing.
+Why hybff spins and dd does not: see the table under [Motor](#motor).
 
 **Why dd freezes in dense clusters.** In the frozen clusters below, ORCA's answer is zero for every
 stopped robot, and it stays zero without the acceleration box and for a holonomic robot: it is ORCA's

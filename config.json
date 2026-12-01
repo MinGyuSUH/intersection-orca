@@ -8,5 +8,7 @@
   "max_speed": 14.37,
   "accel": 5.39,
   "max_angular_velocity": 0.7854,
-  "max_angular_accel": 0.7854
+  "max_angular_accel": 0.7854,
+  "max_reverse_speed": 5.39,
+  "motor": "dd"
 }

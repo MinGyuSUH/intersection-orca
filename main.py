@@ -4,10 +4,12 @@
   python main.py run [N] [SEED] [SIM_S] [ALGO]     one headless run
   python main.py run 20 0 600 LiDAR-ORCA
 
-ALGO is LiDAR-ORCA-HybFF (default) or LiDAR-ORCA. Vehicle and run settings are in config.json.
+ALGO is LiDAR-ORCA-HybFF (default) or LiDAR-ORCA. Vehicle and run settings are in config.json,
+including the motor ("dd" = ORCA-DD, "unicycle" = the original steering model).
 """
 import sys
 import time
+from collections import Counter
 
 import numpy as np
 
@@ -31,17 +33,27 @@ def run(n=20, seed=0, sim_s=600.0, algo="LiDAR-ORCA-HybFF"):
     sim = make_sim(algo, n, seed)
     R = sim.radius
     car_steps = wall_steps = 0
+    overlap_lp = Counter()            # motor "dd": vehicles in an overlap, by what ORCA had to relax that step
     for _ in range(int(round(sim_s / sim.dt))):
         sim.step()
         P = np.array([a.pos for a in sim.agents])
         D = np.hypot(*(P[:, None] - P[None]).transpose(2, 0, 1))
         np.fill_diagonal(D, np.inf)
-        car_steps += bool((D < 2 * R - 1e-3).any())
-        wall_steps += any(sim.walls.nearest_wall_fast(p) < 3.0 and sim.walls.nearest_wall(p)[0] < 0.0
-                          for p in map(tuple, P))
-    print(f"{algo}  n={len(sim.agents)} seed={seed}  {sim_s:.0f}s simulated in {time.time() - t0:.1f}s")
+        car = (D < 2 * R - 1e-3).any(axis=1)
+        wall = [sim.walls.nearest_wall_fast(p) < 3.0 and sim.walls.nearest_wall(p)[0] < 0.0 for p in map(tuple, P)]
+        car_steps += bool(car.any())
+        wall_steps += any(wall)
+        overlap_lp.update(a.lp_status for a, c, w in zip(sim.agents, car, wall) if sim.dd and (c or w))
+    print(f"{algo} [{sim.config.motor}]  n={len(sim.agents)} seed={seed}  {sim_s:.0f}s simulated in {time.time() - t0:.1f}s")
     print(f"  arrivals={sim.arrivals}  ({sim.arrivals / (sim_s / 60):.2f}/min)")
     print(f"  steps with car-car overlap={car_steps}  steps with wall overlap={wall_steps}")
+    if sim.dd:
+        s = sim.dd_stats
+        n = max(s["agent_steps"], 1)
+        print(f"  ORCA-DD: car lines relaxed {s['relax_cars'] / n:.2%}, wall lines relaxed {s['relax_walls'] / n:.2%}, "
+              f"arc steps {s['arc_steps'] / n:.2%}, turning while the effective center stands still: {s['still_spin']}")
+        if overlap_lp:
+            print(f"  vehicles in an overlap, by what ORCA relaxed that step: {dict(overlap_lp)}")
 
 
 def viewer():

@@ -9,6 +9,9 @@ Steering, two modes:
   pure pursuit (default)  turn toward a look-ahead point on the path (or toward the avoidance target).
   feed-forward (steer_ff) turn at the path curvature (v * kappa) plus a heading correction toward the
                           path (Stanley-like). Used by LiDAR-ORCA-HybFF, whose Hybrid-A* paths are smooth.
+
+This is the "unicycle" motor. With motor "dd" the simulation moves the vehicle itself (ORCA-DD,
+Simulation._dd_move); plan_step and the steering above are not used then.
 """
 import math
 from typing import List, Optional, Tuple
@@ -138,7 +141,11 @@ class AMR:
         self._seg_idx = 0                     # path progress index (never decreases)
         self._pp_cache = None
         self._pivot_required = False
+        self.pivot = True                     # start a new, sharply turned path by turning in place (unicycle)
         self._pending = None                  # next state from plan_step
+        self.u_cmd = np.zeros(2)              # ORCA-DD: effective-center velocity chosen this step
+        self.vel_eff = np.zeros(2)            # ORCA-DD: velocity of the effective center in the last step
+        self.lp_status = "ok"                 # ORCA-DD: "ok", or which lines ORCA had to relax ("cars", "walls")
 
         # Set by the simulation every step.
         self.steer_target: Optional[np.ndarray] = None     # avoidance direction (point to steer toward)
@@ -171,7 +178,7 @@ class AMR:
             seg = np.asarray(path.waypoints[1], dtype=float) - np.asarray(path.waypoints[0], dtype=float)
             if float(np.dot(seg, seg)) > 1e-9:
                 start_heading = math.atan2(seg[1], seg[0])
-                self._pivot_required = abs(_angle_diff(start_heading, self.theta)) >= self.PIVOT_ALIGN_TOL
+                self._pivot_required = self.pivot and abs(_angle_diff(start_heading, self.theta)) >= self.PIVOT_ALIGN_TOL
 
     def path_progress(self, lookahead_dist: float):
         """-> (look-ahead point, remaining path length). Also advances the progress index."""

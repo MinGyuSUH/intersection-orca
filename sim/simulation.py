@@ -20,6 +20,17 @@ One step (dt):
   4. collision check: any body overlap with a wall or another body sets collision_stop
      (nothing is corrected - overlaps are reported, not hidden)
 
+Motor (config.motor):
+  "unicycle"  ORCA's velocity becomes a steering target and a speed cap; the vehicle model above follows
+              them (plan_step), with a braking guard in HybFF.
+  "dd"        ORCA-DD (Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free Navigation for
+              Multiple Robots Under Differential-Drive Constraints", IROS 2010). ORCA plans the velocity u
+              of an effective center p = axle + D * heading; a differential drive can move p in any
+              direction, so it executes u exactly. ORCA only offers velocities the motor can reach within
+              this step (acceleration limits as a box in the linear program). Path following and the
+              speed limits above shape the preferred velocity instead; the braking guard, the wall speed
+              cap, the brake-before-contact rule and turning in place are not used.
+
 Units: px, s (1 px = 55.7 mm).
 """
 import math
@@ -34,8 +45,13 @@ from .config import Config
 from .lidar import update_visibility
 from .orca import brake_turn_slack, lp2, lp3, orca_line, seg_dist
 from .theta_star import ThetaStar, auto_resolution
-from .vehicle import AMR, Path
+from .vehicle import AMR, Path, _angle_diff
 from .walls import InflatedMap, WallGeometry, load_map
+
+
+def _half(n, c):
+    """Half-plane u . n <= c as an ORCA line (point, direction; the allowed side is on the left)."""
+    return (c * n, np.array([-n[1], n[0]]))
 
 
 @dataclass(eq=False)
@@ -139,6 +155,13 @@ class Simulation:
         self.map = load_map(config.map_path)
         self.radius = math.hypot(config.amr_length, config.amr_width) / 2.0
         self.margin = 0.5 * self.radius        # extra distance between vehicles (ORCA combined radius)
+        if config.motor not in ("dd", "unicycle"):
+            raise ValueError(f"unknown motor {config.motor!r}")
+        self.dd = config.motor == "dd"
+        # ORCA-DD: effective center D ahead of the axle, effective radius r + D = half the combined radius,
+        # so two vehicles keep the same 2 r + margin as with the unicycle motor.
+        self.dd_D = 0.5 * self.margin
+        self.dd_stats = dict(agent_steps=0, relax_cars=0, relax_walls=0, arc_steps=0, still_spin=0)
         self.walls = WallGeometry(self.map, self.radius)
         wall_margin = self.radius + self.margin
         self.plan_map = InflatedMap(self.map, wall_margin)
@@ -177,6 +200,7 @@ class Simulation:
         amr = AMR(agent_id, (float(x), float(y)), heading, c.max_speed, c.amr_length, c.amr_width, c.accel,
                   c.max_angular_velocity, c.max_angular_accel, lidar_range=self.radius * self.LIDAR_RANGE)
         amr.steer_ff = self.STEER_FF
+        amr.pivot = not self.dd
         self._plan_to(amr, goal)
         self.agents.append(amr)
         return amr
@@ -252,10 +276,15 @@ class Simulation:
         arrived = [self._in_goal_cell(a) for a in self.agents]    # judged at the start of the step
         self._before_step()
         update_visibility(self.agents, self.walls)
-        self._orca_step()
-        for amr in self.agents:
-            amr.plan_step(self.dt, obstacle_gap=self._contact_gap(amr), speed_cap=self._speed_cap(amr),
-                          steer_target=amr.steer_target)
+        if self.dd:
+            self._orca_step_dd()
+            for amr in self.agents:
+                self._dd_move(amr)
+        else:
+            self._orca_step()
+            for amr in self.agents:
+                amr.plan_step(self.dt, obstacle_gap=self._contact_gap(amr), speed_cap=self._speed_cap(amr),
+                              steer_target=amr.steer_target)
         for amr, done in zip(self.agents, arrived):
             amr.commit_step()
             if done or amr.goal is None:
@@ -334,9 +363,43 @@ class Simulation:
         for amr in self.agents:
             amr.update_lidar_history(self.agents, amr.visible_ids)
 
-    def _wall_lines(self, amr, pos):
+    def _orca_step_dd(self):
+        """ORCA-DD velocity of every vehicle's effective center -> amr.u_cmd (executed by _dd_move).
+        The LiDAR sees neighbors' bodies, not their headings, so ORCA uses their body centers (not their
+        effective centers) with the same combined radius; a neighbor's body fits inside that disk with D
+        to spare. Neighbor velocity = change of the observed position, as with the unicycle motor."""
+        dt, D = self.dt, self.dd_D
+        inv_tau, inv_dt = 1.0 / self.ORCA_TAU, 1.0 / dt
+        P = np.array([np.asarray(a.pos, dtype=float) for a in self.agents])
+        for amr in self.agents:
+            pos = np.asarray(amr.pos, dtype=float)
+            h = np.asarray(amr.heading, dtype=float)
+            p = pos + D * h
+            v_pref = self._dd_pref(amr, pos)
+            lines = self._dd_box(amr, h)
+            n_box = len(lines)
+            lines += self._wall_lines(amr, p, extra=D, ahead=amr.vel_eff)
+            n_fix = len(lines)
+            d_all = np.hypot(P[:, 0] - pos[0], P[:, 1] - pos[1])        # LiDAR range is measured from the body
+            for k, o in enumerate(self.agents):
+                if o.id == amr.id or o.id not in amr.visible_ids:
+                    continue
+                d = float(d_all[k])
+                if d > amr.lidar_range or d < 1e-6:
+                    continue
+                o_prev = amr.seen_pos.get(o.id, o.pos)
+                o_vel = (np.asarray(o.pos, dtype=float) - np.asarray(o_prev, dtype=float)) / dt
+                comb_r = amr.radius + o.radius + self.margin
+                lines.append(orca_line(P[k] - p, amr.vel_eff - o_vel, comb_r, inv_tau, amr.vel_eff, inv_dt))
+            amr.u_cmd = self._dd_solve(amr, lines, n_box, n_fix, v_pref)
+        for amr in self.agents:
+            amr.update_lidar_history(self.agents, amr.visible_ids)
+
+    def _wall_lines(self, amr, pos, extra=0.0, ahead=None):
         """Walls as ORCA lines: "do not move toward this wall faster than (gap - margin) / tau_obst".
-        Three walls are used: the nearest one, the one opposite to it, and the one straight ahead."""
+        Three walls are used: the nearest one, the one opposite to it, and the one straight ahead.
+        extra: added to the body radius (ORCA-DD effective radius); ahead: direction of motion (default:
+        the heading while driving forward)."""
         inv_tau = 1.0 / self.ORCA_TAU_OBST
         reach = amr.max_speed * self.ORCA_TAU_OBST
         r = amr.radius
@@ -345,7 +408,7 @@ class Simulation:
 
         def add(dist, wn):
             wn = np.asarray(wn, dtype=float)
-            c = -max(dist - self.ORCA_OBST_MARGIN, 0.0) * inv_tau
+            c = -max(dist - extra - self.ORCA_OBST_MARGIN, 0.0) * inv_tau
             lines.append((wn * c, np.array([wn[1], -wn[0]])))
 
         wd, wn = self.walls.nearest_wall(p)          # gap and normal pointing away from the wall
@@ -370,9 +433,103 @@ class Simulation:
             add(dd, n)
 
         ray_add(wn)                                          # opposite wall
-        if amr.v > 0.3:
-            ray_add(np.asarray(amr.heading, dtype=float))    # wall ahead
+        if ahead is None:
+            if amr.v > 0.3:
+                ray_add(np.asarray(amr.heading, dtype=float))    # wall ahead
+        else:
+            sp = float(np.hypot(ahead[0], ahead[1]))
+            if sp > 0.3:
+                ray_add(np.asarray(ahead, dtype=float) / sp)
         return lines
+
+    # ------------------------------------------------------------------ ORCA-DD (motor "dd")
+
+    def _dd_pref(self, amr, pos):
+        """Preferred velocity: the same direction as with the unicycle motor (path look-ahead point, or the
+        feed-forward heading in HybFF, plus the same symmetry-breaking noise). The speed limits the unicycle
+        motor applied after ORCA (path curvature, stopping at the path end) scale it instead."""
+        if amr.path is None:
+            return np.zeros(2)
+        look, remaining = amr.path_progress(max(self.ORCA_LOOKAHEAD, 3.0 * abs(amr.v)))
+        gdir = np.asarray(look, dtype=float) - pos
+        gn = float(np.hypot(gdir[0], gdir[1]))
+        v_pref = (gdir / gn) * amr.max_speed if gn > 1e-6 else np.zeros(2)
+        if amr.steer_ff:
+            ref = amr.ff_reference()
+            if ref is not None:
+                v_pref = np.array([math.cos(ref[0]), math.sin(ref[0])]) * amr.max_speed
+        v_pref = v_pref + (self.rng.random(2) - 0.5) * amr.max_speed * self.ORCA_SYM_BREAK
+        cap = min(amr.max_speed, math.sqrt(2.0 * amr.a_max * max(0.0, remaining)))
+        if amr.path_speed_cap is not None:
+            cap = min(cap, amr.path_speed_cap)
+        return v_pref * (cap / amr.max_speed)
+
+    def _dd_box(self, amr, h):
+        """Velocities of the effective center the motor can reach within one step, as four ORCA lines.
+        In heading coordinates u = f h + l h_perp with f = v and l = D omega."""
+        dt, D, vr = self.dt, self.dd_D, self.config.max_reverse_speed
+        dv, dw, wmax = amr.a_max * dt, amr.alpha_max * dt, amr.max_angular_velocity
+        hp = np.array([-h[1], h[0]])
+        f_lo, f_hi = max(-vr, amr.v - dv), min(amr.max_speed, amr.v + dv)
+        l_lo, l_hi = D * max(-wmax, amr.omega - dw), D * min(wmax, amr.omega + dw)
+        return [_half(h, f_hi), _half(-h, -f_lo), _half(hp, l_hi), _half(-hp, -l_lo)]
+
+    def _dd_solve(self, amr, lines, n_box, n_fix, v_pref):
+        """Lines: box, walls, cars. If they cannot all hold, relax the car lines (RVO2 linearProgram3) and,
+        if box and walls alone already conflict, the wall lines instead. The box is never relaxed."""
+        lp_r = math.hypot(max(amr.max_speed, self.config.max_reverse_speed), self.dd_D * amr.max_angular_velocity)
+        idx, u = lp2(lines, lp_r, v_pref, False)
+        amr.lp_status = "ok"
+        if idx < len(lines):
+            if idx >= n_fix:
+                u = lp3(lines, n_fix, idx, lp_r, u)
+                amr.lp_status = "cars"
+                self.dd_stats["relax_cars"] += 1
+            else:
+                u = lp3(lines[:n_fix], n_box, max(idx, n_box), lp_r, u)
+                amr.lp_status = "walls"
+                self.dd_stats["relax_walls"] += 1
+        self.dd_stats["agent_steps"] += 1
+        return u
+
+    def _dd_move(self, amr):
+        """Execute the effective-center velocity u for one step (ORCA-DD continuous model): the wheel commands
+        follow the turning body so that p moves exactly along p + u t, as ORCA assumed. With e = heading error
+        to u: tan(e/2) = tan(e0/2) exp(-|u| t / D), v = |u| cos e, omega = |u| sin e / D. If v or omega at the
+        end of the step leaves the motor limits, the start values are held for the step instead (an arc,
+        counted in dd_stats["arc_steps"])."""
+        D, dt, u = self.dd_D, self.dt, amr.u_cmd
+        th0, vp, wp = amr.theta, amr.v, amr.omega
+        vf, vr, wmax = amr.max_speed, self.config.max_reverse_speed, amr.max_angular_velocity
+        dv, dw = amr.a_max * dt, amr.alpha_max * dt
+        sp = math.hypot(u[0], u[1])
+        if sp < 1e-12:
+            e0 = e1 = 0.0
+        else:
+            e0 = _angle_diff(math.atan2(u[1], u[0]), th0)
+            k = math.exp(-sp * dt / D)
+            e1 = 2.0 * math.atan2(k * math.sin(0.5 * e0), math.cos(0.5 * e0))
+        v0, v1 = sp * math.cos(e0), sp * math.cos(e1)
+        w0, w1 = sp * math.sin(e0) / D, sp * math.sin(e1) / D
+        h0 = np.array([math.cos(th0), math.sin(th0)])
+        if (-vr - 1e-9 <= min(v0, v1) and max(v0, v1) <= vf + 1e-9 and abs(w0) <= wmax + 1e-9
+                and max(abs(v0 - vp), abs(v1 - vp)) <= dv + 1e-9 and max(abs(w0 - wp), abs(w1 - wp)) <= dw + 1e-9):
+            th1, v, w = th0 + (e0 - e1), v1, w1
+            q1 = amr.pos + D * h0 + u * dt - D * np.array([math.cos(th1), math.sin(th1)])
+            amr.vel_eff = np.array(u, dtype=float)
+        else:
+            self.dd_stats["arc_steps"] += 1
+            v = min(max(v0, max(-vr, vp - dv)), min(vf, vp + dv))
+            w = min(max(w0, max(-wmax, wp - dw)), min(wmax, wp + dw))
+            th1 = th0 + w * dt
+            if abs(w) > 1e-9:
+                q1 = amr.pos + (v / w) * np.array([math.sin(th1) - math.sin(th0), math.cos(th0) - math.cos(th1)])
+            else:
+                q1 = amr.pos + v * dt * h0
+            amr.vel_eff = v * h0 + D * w * np.array([-h0[1], h0[0]])
+        if math.hypot(amr.vel_eff[0], amr.vel_eff[1]) < 1e-9 and abs(w) > 1e-9:
+            self.dd_stats["still_spin"] += 1                     # must stay 0: no turning while p stands still
+        amr._pending = (float(q1[0]), float(q1[1]), th1, v, w)
 
     def _exec_consistent_cap(self, amr, pos, cap):
         """Apply ORCA's nearest-wall constraint to the velocity that is actually executed. ORCA constrains

@@ -3,6 +3,11 @@
 Scale: 1 px = 55.7 mm. A 10 x 10 px body has a 7.07 px circumscribed radius, which matches the
 787 mm rotating diameter of the reference AMR. Speeds and accelerations below are that AMR's
 datasheet values converted to px.
+
+motor selects how a vehicle executes the avoidance velocity:
+  "dd"        ORCA-DD (Snape et al., IROS 2010): ORCA plans the velocity of an effective center ahead of
+              the axle, and the differential drive executes it exactly, within its acceleration limits.
+  "unicycle"  the original model: steer toward ORCA's direction, cap the speed (plus a braking guard).
 """
 import dataclasses
 import json
@@ -25,6 +30,8 @@ class Config:
     accel: float = 5.39                   # [px/s^2]  0.3 m/s^2, also used for braking
     max_angular_velocity: float = 0.7854  # [rad/s]   45 deg/s
     max_angular_accel: float = 0.7854     # [rad/s^2]
+    max_reverse_speed: float = 5.39       # [px/s]    0.3 m/s reverse operating speed (motor "dd" only)
+    motor: str = "dd"                     # "dd" or "unicycle"
 
     @property
     def map_path(self) -> Path:

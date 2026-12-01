@@ -77,10 +77,10 @@ Results for 20 robots, seed 0, 300 s:
 |---|---|---|---|---|
 | LiDAR-ORCA-HybFF | dd | 41 | 0 | 0 |
 | LiDAR-ORCA | dd | 22 | 0 | 0 |
-| LiDAR-ORCA-HybFF | unicycle | 71 | 0 | 0 |
-| LiDAR-ORCA | unicycle | 40 | 0 | 83 |
+| LiDAR-ORCA-HybFF | hybff | 71 | 0 | 0 |
+| LiDAR-ORCA | hybff | 40 | 0 | 83 |
 
-With the unicycle motor, LiDAR-ORCA touches walls because pure pursuit cuts corners of the polyline
+With the hybff motor, LiDAR-ORCA touches walls because pure pursuit cuts corners of the polyline
 paths between shelves; HybFF's smooth paths and its braking guard ("can I still stop before the wall
 or the car ahead if I turn this way?") avoid that.
 
@@ -106,13 +106,13 @@ so the robot executes `u` exactly instead of approximating it.
   that `p` moves exactly along `p + u t`. When the speeds at the end of that step would leave the
   acceleration limits, the speeds from the start of the step are held instead (an arc; counted as
   "arc steps").
-- The preferred velocity has the same direction as with the unicycle motor. The speed limits the
-  unicycle motor applies after ORCA (path curvature, stopping at the path end) scale the
+- The preferred velocity has the same direction as with the hybff motor. The speed limits the
+  hybff motor applies after ORCA (path curvature, stopping at the path end) scale the
   preferred velocity instead. The braking guard, the wall speed cap, the brake-before-contact rule
   and turning in place are not used.
 - The LiDAR sees a neighbor's body, not its heading, so ORCA uses the neighbor's body center (with
   the same combined radius; the body fits inside with 1.77 px to spare) and its velocity estimated
-  from positions, as with the unicycle motor.
+  from positions, as with the hybff motor.
 - The robot turns only while its effective center moves: an effective center that stands still means
   `omega = 0`. Turning by `x` rad takes at least `D x` px of sideways motion of `p`, so a robot
   dodging sideways visibly turns about its axle.
@@ -121,7 +121,7 @@ so the robot executes `u` exactly instead of approximating it.
 `still_spin` (turning while the effective center stands still; always 0). `amr.lp_status` says
 what was relaxed this step (`ok`, `cars`, `walls`).
 
-**`unicycle`: the original model.** ORCA's velocity becomes a steering target and a speed cap; the
+**`hybff`: the original execution.** ORCA's velocity becomes a steering target and a speed cap; the
 robot steers toward it (pure pursuit or feed-forward), with a braking guard in HybFF. This setting
 reproduces the earlier results bit for bit.
 
@@ -137,7 +137,7 @@ reproduces the earlier results bit for bit.
    solves a 2D linear program.
 3. **Move.** Each robot computes its next state from the same snapshot. Motor `dd`
    (`Simulation._dd_move`): execute ORCA's effective-center velocity, which already respects the
-   vehicle limits. Motor `unicycle` (`AMR.plan_step` in `sim/vehicle.py`): steer toward ORCA's
+   vehicle limits. Motor `hybff` (`AMR.plan_step` in `sim/vehicle.py`): steer toward ORCA's
    direction, drive at ORCA's speed (also limited by the wall braking distance, the path end and the
    robot ahead), then clamp to the vehicle limits (acceleration, angular acceleration, max speed,
    max turn rate) and integrate the unicycle model.
@@ -199,7 +199,7 @@ for _ in range(3000):          # 300 s
 | `max_angular_velocity` | 0.7854 | [rad/s] |
 | `max_angular_accel` | 0.7854 | [rad/s^2] |
 | `max_reverse_speed` | 5.39 | reverse speed limit [px/s], motor `dd` only |
-| `motor` | `dd` | `dd` (ORCA-DD) or `unicycle` (the original model) |
+| `motor` | `dd` | `dd` (ORCA-DD) or `hybff` (the original execution) |
 
 Units are pixels and seconds; 1 px = 55.7 mm. The vehicle values come from a real AMR datasheet
 (0.8 m/s forward, 0.3 m/s reverse, 0.3 m/s^2, 45 deg/s, 740 x 545 mm body; the 10 x 10 px body has

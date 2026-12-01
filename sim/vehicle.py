@@ -10,7 +10,7 @@ Steering, two modes:
   feed-forward (steer_ff) turn at the path curvature (v * kappa) plus a heading correction toward the
                           path (Stanley-like). Used by LiDAR-ORCA-HybFF, whose Hybrid-A* paths are smooth.
 
-This is the "unicycle" motor. With motor "dd" the simulation moves the vehicle itself (ORCA-DD,
+This is the "hybff" motor. With motor "dd" the simulation moves the vehicle itself (ORCA-DD,
 Simulation._dd_move); plan_step and the steering above are not used then.
 """
 import math
@@ -141,7 +141,7 @@ class AMR:
         self._seg_idx = 0                     # path progress index (never decreases)
         self._pp_cache = None
         self._pivot_required = False
-        self.pivot = True                     # start a new, sharply turned path by turning in place (unicycle)
+        self.pivot = True                     # start a new, sharply turned path by turning in place (motor hybff)
         self._pending = None                  # next state from plan_step
         self.u_cmd = np.zeros(2)              # ORCA-DD: effective-center velocity chosen this step
         self.vel_eff = np.zeros(2)            # ORCA-DD: velocity of the effective center in the last step

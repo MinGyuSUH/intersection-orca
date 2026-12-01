@@ -21,7 +21,7 @@ One step (dt):
      (nothing is corrected - overlaps are reported, not hidden)
 
 Motor (config.motor):
-  "unicycle"  ORCA's velocity becomes a steering target and a speed cap; the vehicle model above follows
+  "hybff"     ORCA's velocity becomes a steering target and a speed cap; the vehicle model above follows
               them (plan_step), with a braking guard in HybFF.
   "dd"        ORCA-DD (Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free Navigation for
               Multiple Robots Under Differential-Drive Constraints", IROS 2010). ORCA plans the velocity u
@@ -155,11 +155,11 @@ class Simulation:
         self.map = load_map(config.map_path)
         self.radius = math.hypot(config.amr_length, config.amr_width) / 2.0
         self.margin = 0.5 * self.radius        # extra distance between vehicles (ORCA combined radius)
-        if config.motor not in ("dd", "unicycle"):
+        if config.motor not in ("dd", "hybff"):
             raise ValueError(f"unknown motor {config.motor!r}")
         self.dd = config.motor == "dd"
         # ORCA-DD: effective center D ahead of the axle, effective radius r + D = half the combined radius,
-        # so two vehicles keep the same 2 r + margin as with the unicycle motor.
+        # so two vehicles keep the same 2 r + margin as with the hybff motor.
         self.dd_D = 0.5 * self.margin
         self.dd_stats = dict(agent_steps=0, relax_cars=0, relax_walls=0, arc_steps=0, still_spin=0)
         self.walls = WallGeometry(self.map, self.radius)
@@ -367,7 +367,7 @@ class Simulation:
         """ORCA-DD velocity of every vehicle's effective center -> amr.u_cmd (executed by _dd_move).
         The LiDAR sees neighbors' bodies, not their headings, so ORCA uses their body centers (not their
         effective centers) with the same combined radius; a neighbor's body fits inside that disk with D
-        to spare. Neighbor velocity = change of the observed position, as with the unicycle motor."""
+        to spare. Neighbor velocity = change of the observed position, as with the hybff motor."""
         dt, D = self.dt, self.dd_D
         inv_tau, inv_dt = 1.0 / self.ORCA_TAU, 1.0 / dt
         P = np.array([np.asarray(a.pos, dtype=float) for a in self.agents])
@@ -445,8 +445,8 @@ class Simulation:
     # ------------------------------------------------------------------ ORCA-DD (motor "dd")
 
     def _dd_pref(self, amr, pos):
-        """Preferred velocity: the same direction as with the unicycle motor (path look-ahead point, or the
-        feed-forward heading in HybFF, plus the same symmetry-breaking noise). The speed limits the unicycle
+        """Preferred velocity: the same direction as with the hybff motor (path look-ahead point, or the
+        feed-forward heading in HybFF, plus the same symmetry-breaking noise). The speed limits the hybff
         motor applied after ORCA (path curvature, stopping at the path end) scale it instead."""
         if amr.path is None:
             return np.zeros(2)

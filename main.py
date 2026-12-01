@@ -5,7 +5,7 @@
   python main.py run 20 0 600 LiDAR-ORCA
 
 ALGO is LiDAR-ORCA-HybFF (default) or LiDAR-ORCA. Vehicle and run settings are in config.json,
-including the motor ("dd" = ORCA-DD, "unicycle" = the original steering model).
+including the motor ("dd" = ORCA-DD, "hybff" = the original steering).
 """
 import sys
 import time

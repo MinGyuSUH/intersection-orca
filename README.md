@@ -104,6 +104,12 @@ toward its path. hybff turns at full rate after every change, so it spins. dd tu
 `Simulation._orca_step` (steering target), `AMR._ff_omega` and `AMR.plan_step` (turn rate, turning
 in place), `AMR.motor_step` (no reverse); dd `Simulation._dd_move`.
 
+![hybff vs dd](docs/hybff_vs_dd.gif)
+
+v0 (no controller), 20 robots, seed 0, 300 s at 10x speed; left hybff, right dd. Red: the robot moved
+less than 3 px in the last 10 s. The white dot on a dd robot is its effective center. In crowds the
+hybff robots keep turning on the spot; the dd robots turn only while they edge sideways.
+
 **`dd` (default): ORCA-DD with acceleration limits.** Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free
 Navigation for Multiple Robots Under Differential-Drive Constraints", IROS 2010. ORCA plans the
 velocity `u` of an *effective center* `p = axle + D * heading`. A differential drive can move that

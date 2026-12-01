@@ -125,6 +125,58 @@ what was relaxed this step (`ok`, `cars`, `walls`).
 robot steers toward it (pure pursuit or feed-forward), with a braking guard in HybFF. This setting
 reproduces the earlier results bit for bit.
 
+## hybff vs dd
+
+**Why hybff spins.** It keeps only the direction of ORCA's velocity (a steering target 30 px ahead;
+the magnitude only caps the speed) and turns at a rate set by the heading error, not by the speed. A
+stopped robot turns in place at full rate, and since it cannot reverse, a velocity pointing backward
+means turning around. A stopped robot's ORCA velocity is tiny, and its direction swings with every
+small push and with the symmetry-breaking noise; when it is exactly zero the robot turns back toward
+its path. So it keeps turning back and forth.
+
+**Why dd does not spin.** Its turn rate is the sideways part of ORCA's velocity divided by D, so it
+scales with the speed: zero velocity means no turning, a velocity pointing backward means reversing.
+
+**Why dd freezes in dense clusters.** In the frozen clusters below, ORCA's answer is zero for every
+stopped robot, and it stays zero without the acceleration box and for a holonomic robot: it is ORCA's
+own equilibrium, not the motor. Most of these robots could move, often at full speed, but only
+backward or sideways-back, 100 to 180 deg away from the preferred velocity, and ORCA picks the allowed
+velocity closest to the preferred one, which is zero. dd executes ORCA exactly, so the gaps shrink to
+exactly the 17.68 px ORCA distance and stop there. ORCA's rule that pushes robots apart acts only
+inside that distance, so nothing ever pushes them back. hybff executes ORCA loosely: stopped robots
+end slightly inside the distance or with slack left by its brakes, ORCA answers with a small push or a
+sideways slide, and the robot turns and creeps out. That wiggle is the same motion that shows up as
+spinning. The 10 s off-path replanning is not what frees them: after a replan the path's first
+direction changed by a median of 15 deg.
+
+Stopped robots (|v| < 0.5 px/s), 20 robots, seed 0, 30 to 300 s:
+
+| | dd | hybff |
+|---|---|---|
+| gap beyond the 17.68 px ORCA distance, median | 0.00 px | -0.08 px (inside) |
+| gap larger than 1 px | 0% | 26% |
+| speed of ORCA's answer, median | 0.01 px/s | 0.27 px/s |
+
+v0 (no controller) and v1 (centralized PIBT controller) from the decentralized-planner repository,
+validation seeds 100 to 119, 20 robots, 300 s, its `compare_versions.py`:
+
+| | Throughput [/min] | Deadlock time (of 300 s) | Steps with robot-robot overlap | Steps with wall overlap |
+|---|---|---|---|---|
+| v0 hybff | 16.98 | 247 s | 15 | 0 |
+| v0 dd | 5.69 | 284 s | 0 | 0 |
+| v1 hybff | 22.91 | 122 s | 0 | 0 |
+| v1 dd | 14.77 | 252 s | 75 | 13865 |
+
+In the dd runs the controller hooks `adjust_v_pref` and `get_pair_share` were used as with hybff;
+`post_orca_adjust` was not called, so v1's hold acts only through the preferred velocity.
+
+**What it means.** With dd, some robot has to be told to yield; ORCA alone does not do it
+(Alonso-Mora, Beardsley, Siegwart, "Cooperative Collision Avoidance for Nonholonomic Robots", IEEE
+T-RO 2018, Remark 6). The centralized PIBT controller (v1) raises dd's throughput from 5.69 to
+14.77/min. dd v1 also overlaps walls at shelf corners: a fast robot passing a corner sees it only when
+it becomes the nearest wall, and the acceleration box cannot slow the robot down in time. hybff's
+braking guard checks all wall segments; it is not used with dd.
+
 ## How one step works
 
 `Simulation.step()` in `sim/simulation.py`, every `dt` = 0.1 s:

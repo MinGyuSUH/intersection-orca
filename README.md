@@ -104,7 +104,7 @@ toward its path. hybff turns at full rate after every change, so it spins. dd tu
 `Simulation._orca_step` (steering target), `AMR._ff_omega` and `AMR.plan_step` (turn rate, turning
 in place), `AMR.motor_step` (no reverse); dd `Simulation._dd_move`.
 
-**`dd` (default): ORCA-DD.** Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free
+**`dd` (default): ORCA-DD with acceleration limits.** Snape, van den Berg, Guy, Manocha, "Smooth and Collision-Free
 Navigation for Multiple Robots Under Differential-Drive Constraints", IROS 2010. ORCA plans the
 velocity `u` of an *effective center* `p = axle + D * heading`. A differential drive can move that
 point in any direction (forward speed `v = u . heading`, turn rate `omega = u . heading_perp / D`),
@@ -112,8 +112,10 @@ so the robot executes `u` exactly instead of approximating it.
 
 - `D` = 1.77 px, so the effective radius 7.07 + 1.77 = 8.84 px is half the 17.68 px that two robots
   keep apart with either motor.
-- Only reachable velocities are offered: in heading coordinates `u = f heading + l heading_perp`,
-  the linear program gets four extra lines `max(-v_rev, v - a dt) <= f <= min(v_max, v + a dt)` and
+- The paper assumes the wheel speeds change instantly and limits only the wheel speeds. Here the
+  limits are the datasheet's (forward and reverse speed, turn rate), and the acceleration limits are
+  our addition: only velocities reachable within one step are offered. In heading coordinates
+  `u = f heading + l heading_perp`, the linear program gets four extra lines `max(-v_rev, v - a dt) <= f <= min(v_max, v + a dt)` and
   `D max(-w_max, omega - alpha dt) <= l <= D min(w_max, omega + alpha dt)`. Reverse driving is
   allowed up to `max_reverse_speed`.
 - Priority when the lines conflict: this box is never violated; neighbor lines are relaxed first

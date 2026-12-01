@@ -27,7 +27,8 @@ Motor (config.motor):
               Multiple Robots Under Differential-Drive Constraints", IROS 2010). ORCA plans the velocity u
               of an effective center p = axle + D * heading; a differential drive can move p in any
               direction, so it executes u exactly. ORCA only offers velocities the motor can reach within
-              this step (acceleration limits as a box in the linear program). Path following and the
+              this step (acceleration limits as a box in the linear program; an addition, the paper
+              assumes instant wheel speeds). Path following and the
               speed limits above shape the preferred velocity instead; the braking guard, the wall speed
               cap, the brake-before-contact rule and turning in place are not used.
 

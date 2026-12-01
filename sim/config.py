@@ -6,7 +6,8 @@ datasheet values converted to px.
 
 motor selects how a vehicle executes the avoidance velocity:
   "dd"        ORCA-DD (Snape et al., IROS 2010): ORCA plans the velocity of an effective center ahead of
-              the axle, and the differential drive executes it exactly, within its acceleration limits.
+              the axle, and the differential drive executes it exactly. The acceleration limits are an
+              addition; the paper assumes instant wheel speeds.
   "hybff"     the original execution: steer toward ORCA's direction, cap the speed (plus a braking guard).
 """
 import dataclasses
